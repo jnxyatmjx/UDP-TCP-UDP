@@ -23,12 +23,30 @@ def free_port(kind):
 
 def listener(group, port):
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    # A replay can publish the entire backlog before the test starts reading.
+    # Leave room for per-datagram kernel overhead, not just payload bytes.
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024 * 1024)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.setsockopt(socket.IPPROTO_IP, 49, 0)  # Linux IP_MULTICAST_ALL
     sock.bind((group, port))
     sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, socket.inet_aton(group) + IFACE)
     sock.settimeout(8)
     return sock
+
+
+def listener_stats(sock):
+    effective = sock.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
+    drops = "unavailable"
+    inode = str(os.fstat(sock.fileno()).st_ino)
+    try:
+        for row in Path("/proc/net/udp").read_text().splitlines()[1:]:
+            fields = row.split()
+            if len(fields) >= 13 and fields[9] == inode:
+                drops = fields[-1]
+                break
+    except OSError:
+        pass
+    return f"SO_RCVBUF={effective} bytes, kernel_drops={drops}"
 
 
 class Line:
@@ -164,8 +182,16 @@ def run(root, pool):
     def send(line, index, payload):
         sender.sendto(payload, (line.inputs[index], line.port))
 
-    def expect(line, index, payload):
-        assert line.listeners[index].recvfrom(65536)[0] == payload
+    def expect(line, index, payload, context=""):
+        sock = line.listeners[index]
+        try:
+            received = sock.recvfrom(65536)[0]
+            assert received == payload, "unexpected datagram payload or order"
+        except (TimeoutError, AssertionError) as error:
+            raise AssertionError(
+                f"{line.name} {line.outputs[index]}:{sock.getsockname()[1]}{context}: "
+                f"{type(error).__name__}: {error} ({listener_stats(sock)})"
+            ) from error
 
     for line in (a, b):
         for i, payload in enumerate([b"", b"same", b"same", b"z"*65507, os.urandom(256)]):
@@ -189,7 +215,7 @@ def run(root, pool):
     a.wait_resume(2)
     # UDP publication may replay the last committed batch after a SIGKILL.
     for i in range(120):
-        expect(a, 1, struct.pack("!I", i) + b"X"*800)
+        expect(a, 1, struct.pack("!I", i) + b"X"*800, context=f" replay {i + 1}/120")
     print("A/B multicast roundtrip, shared port, empty/maximum datagrams, outage and replay passed")
 
 
