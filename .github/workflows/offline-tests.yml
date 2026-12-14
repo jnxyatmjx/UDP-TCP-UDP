@@ -45,12 +45,20 @@ jobs:
           curl -fsSL --retry 3 https://www.centos.org/keys/RPM-GPG-KEY-CentOS-SIG-SCLo -o "$context/sclo.gpg"
           fingerprint=$(gpg --batch --show-keys --with-colons "$context/sclo.gpg" | awk -F: '$1=="fpr" && !seen++ {print $10}')
           test "$fingerprint" = C4DBD535B1FBBA14F8BA64A84EB84E71F2EE9D55
+          cat > "$context/scl-vault.repo" <<'REPO'
+          [scl-vault]
+          name=CentOS 7 Software Collections archive
+          baseurl=https://vault.centos.org/centos/7/sclo/x86_64/rh/
+          enabled=0
+          gpgcheck=1
+          gpgkey=file:///tmp/sclo.gpg
+          REPO
           cat > "$context/Dockerfile" <<'DOCKERFILE'
           FROM quay.io/pypa/manylinux2014_x86_64:2025.08.02-1
           COPY sclo.gpg /tmp/sclo.gpg
+          COPY scl-vault.repo /etc/yum.repos.d/mdrelay-scl-vault.repo
           RUN rpm --import /tmp/sclo.gpg && \
               yum --disablerepo='*' \
-                  --repofrompath=scl-vault,https://vault.centos.org/centos/7/sclo/x86_64/rh/ \
                   --enablerepo=scl-vault --setopt=scl-vault.gpgcheck=1 \
                   -y install devtoolset-11-gcc-c++-11.2.1-9.1.el7 devtoolset-11-make && \
               yum clean all
