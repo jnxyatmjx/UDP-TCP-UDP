@@ -25,7 +25,7 @@ make ASIO_INCLUDE=/absolute/path/to/asio/include test
 `libzstd.a`。不需要 root、`libasio-dev` 或 `libzstd-dev`，且构建期间不会下载文件。
 
 CentOS 7.9 自带 GCC 4.8 不支持本项目所需的 C++20。请在兼容的构建环境使用 GCC 11+
-（已启用 C++20 协程），或使用下面 CI 同款的 GCC 10 并加 `EXTRA_CXXFLAGS=-fcoroutines`。
+（例如 CI 使用的 Developer Toolset 11），并选用较新的 GNU Make。
 源代码可以事先在有网的机器上准备，再整体复制到离线构建机：
 
 ```sh
