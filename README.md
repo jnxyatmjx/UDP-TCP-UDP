@@ -4,7 +4,7 @@ Linux C++20 透明组播网关。A、B 实时流各运行一对进程并各占�
 
 ## 构建与测试
 
-需要支持 C++20 协程的编译器、GNU Make、standalone Asio 和 libzstd 开发头文件。Python 3 用于集成测试。Debian/Ubuntu 示例：
+需要支持 C++20 协程的编译器和 GNU Make。Python 3.11+ 仅用于集成测试，不是运行依赖。可安装开发包的 Debian/Ubuntu 示例：
 
 ```sh
 sudo apt-get install g++ make libasio-dev libzstd-dev python3
@@ -18,6 +18,39 @@ make test
 make ASIO_INCLUDE=/absolute/path/to/asio/include
 make ASIO_INCLUDE=/absolute/path/to/asio/include test
 ```
+
+### CentOS 7.9 / 不能安装开发包
+
+`DEPS=source` 使用本地 standalone Asio 头文件，并从 Zstandard 源码构建和静态链接
+`libzstd.a`。不需要 root、`libasio-dev` 或 `libzstd-dev`，且构建期间不会下载文件。
+
+CentOS 7.9 自带 GCC 4.8 不支持本项目所需的 C++20。请在兼容的构建环境使用 GCC 11+
+（已启用 C++20 协程），或使用下面 CI 同款的 GCC 10 并加 `EXTRA_CXXFLAGS=-fcoroutines`。
+源代码可以事先在有网的机器上准备，再整体复制到离线构建机：
+
+```sh
+mkdir -p .deps
+git clone --depth 1 --branch asio-1-30-2 https://github.com/chriskohlhoff/asio.git .deps/asio
+git clone --depth 1 --branch v1.5.7 https://github.com/facebook/zstd.git .deps/zstd
+```
+
+也可解压同版本源码包到这两个目录，或用 `ASIO_DIR=/path/to/asio` 和
+`ZSTD_DIR=/path/to/zstd` 指定位置；Asio 支持源码根目录下的 `asio/include` 或 `include`。
+
+```sh
+# 先把兼容 CentOS 7 的新 GCC 加到 PATH，或显式指定 CXX/CC。
+make -j2 DEPS=source STATIC_CXX=1
+make -j2 DEPS=source STATIC_CXX=1 test  # 有 Python 3.11+ 时可选
+```
+
+产物为 `build/source/mdrelay`。`STATIC_CXX=1` 还静态链接 GCC/C++ 运行库，但
+**不会静态链接 glibc**；给 CentOS 7.9 使用的二进制应在 glibc 2.17 环境构建，不要直接复制
+新发行版上的产物。切换编译器、静态链接选项或依赖目录后，先运行 `make DEPS=source clean`
+再重建。原有系统库模式仍输出 `build/mdrelay`。
+
+GitHub Actions 的 `centos7-x86_64` 任务在基于 CentOS 7 的 manylinux2014 容器中构建、
+跑回环测试并检查 glibc 符号版本。通过后，运行页面的 Artifacts 提供二进制归档及校验值，
+不含现场配置。部署命令中的二进制路径按所用产物替换，原有配置和参数不变。
 
 测试使用 Linux 回环接口及临时目录，无需交易所连接。集成测试需要当前进程可以绑定本地 TCP 端口、加入 IPv4 组播组。测试覆盖 CRC 互通样例、最大和空数据报、同端口多个组、双线转发、磁盘尾部恢复、旧段回收、单路掉线后积压重放。性能验收请按设计文档回放同一份双路开盘 PCAP 并分别限速、测时。
 
