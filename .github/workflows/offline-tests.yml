@@ -24,3 +24,81 @@ jobs:
           sudo apt-get install -y --no-install-recommends g++ make libasio-dev libzstd-dev python3
       - name: Build and run loopback tests
         run: make -j2 test
+
+  centos7-x86_64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Prepare upstream source trees
+        run: |
+          git clone --depth 1 --branch asio-1-30-2 https://github.com/chriskohlhoff/asio.git .deps/asio
+          git clone --depth 1 --branch v1.5.7 https://github.com/facebook/zstd.git .deps/zstd
+          test "$(git -C .deps/asio rev-parse HEAD)" = 12e0ce9e0500bf0f247dbd1ae894272656456079
+          test "$(git -C .deps/zstd rev-parse HEAD)" = f8745da6ff1ad1e7bab384bd1f9d742439278e99
+      - name: Prepare GCC 11 on CentOS 7
+        run: |
+          context=$(mktemp -d)
+          curl -fsSL --retry 3 https://www.centos.org/keys/RPM-GPG-KEY-CentOS-SIG-SCLo -o "$context/sclo.gpg"
+          fingerprint=$(gpg --batch --show-keys --with-colons "$context/sclo.gpg" | awk -F: '$1=="fpr" && !seen++ {print $10}')
+          test "$fingerprint" = C4DBD535B1FBBA14F8BA64A84EB84E71F2EE9D55
+          cat > "$context/scl-vault.repo" <<'REPO'
+          [scl-vault]
+          name=CentOS 7 Software Collections archive
+          baseurl=https://vault.centos.org/centos/7/sclo/x86_64/rh/
+          enabled=0
+          gpgcheck=1
+          gpgkey=file:///tmp/sclo.gpg
+          REPO
+          cat > "$context/Dockerfile" <<'DOCKERFILE'
+          FROM quay.io/pypa/manylinux2014_x86_64:2025.08.02-1
+          COPY sclo.gpg /tmp/sclo.gpg
+          COPY scl-vault.repo /etc/yum.repos.d/mdrelay-scl-vault.repo
+          RUN rpm --import /tmp/sclo.gpg && \
+              yum --disablerepo='*' \
+                  --enablerepo=scl-vault --setopt=scl-vault.gpgcheck=1 \
+                  -y install devtoolset-11-gcc-c++-11.2.1-9.1.el7 devtoolset-11-make && \
+              yum clean all
+          DOCKERFILE
+          docker build --tag mdrelay-centos7-build "$context"
+      - name: Build and test offline against glibc 2.17
+        run: |
+          docker run --rm --network none --cap-drop=ALL --security-opt no-new-privileges \
+            --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work \
+            mdrelay-centos7-build bash -euc '
+              cat /etc/centos-release
+              source /opt/rh/devtoolset-11/enable
+              gcc --version
+              test "$(getconf GNU_LIBC_VERSION)" = "glibc 2.17"
+              make -j2 DEPS=source STATIC_CXX=1 PYTHON=/opt/python/cp311-cp311/bin/python test
+            '
+      - name: Verify and package the Linux binary
+        run: |
+          set -euo pipefail
+          binary=build/source/mdrelay
+          readelf -h "$binary" | grep 'Advanced Micro Devices X86-64'
+          readelf -d "$binary"
+          if readelf -d "$binary" | grep -E 'NEEDED.*(libzstd|libstdc\+\+|libgcc_s)'; then
+            echo "Unexpected dynamic dependency" >&2
+            exit 1
+          fi
+          glibc_max=$(readelf -W --version-info "$binary" | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sed 's/^GLIBC_//' | sort -V | tail -1)
+          test -n "$glibc_max"
+          test "$(printf '%s\n' "$glibc_max" 2.17 | sort -V | tail -1)" = 2.17
+          echo "Maximum GLIBC ABI: $glibc_max"
+          mkdir -p build/package
+          install -m 0755 "$binary" build/package/mdrelay
+          strip --strip-debug build/package/mdrelay
+          cp .deps/asio/asio/LICENSE_1_0.txt build/package/LICENSE-Asio.txt
+          cp .deps/zstd/LICENSE build/package/LICENSE-Zstandard.txt
+          git rev-parse HEAD > build/package/COMMIT
+          (cd build/package && sha256sum mdrelay > SHA256SUMS)
+          tar -czf build/mdrelay-centos7-x86_64.tar.gz -C build/package .
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: mdrelay-centos7-x86_64
+          path: build/mdrelay-centos7-x86_64.tar.gz
+          if-no-files-found: error

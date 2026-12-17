@@ -1,3 +1,4 @@
 /build/
 /spool/
 __pycache__/
+/.deps/

@@ -4,14 +4,19 @@
 #include <atomic>
 #include <deque>
 #include <iostream>
-#include <syncstream>
+#include <mutex>
 #include <thread>
 
 namespace relay {
 using Task=asio::awaitable<void>;
 using namespace std::chrono_literals;
-inline void note(const std::string& s){std::osyncstream(std::cerr)<<s<<'\n';}
-[[noreturn]] inline void fatal(const std::string& s){note("FATAL "+s); std::cerr.flush();std::_Exit(2);}
+// Some EL7 toolchains lack syncstream; keep whole log lines serialized.
+inline void note(const std::string& s){
+    static std::mutex mutex;
+    const std::lock_guard<std::mutex> lock(mutex);
+    std::cerr<<s<<'\n';
+}
+[[noreturn]] inline void fatal(const std::string& s){note("FATAL "+s);std::_Exit(2);}
 struct Metrics {
     std::atomic<uint64_t> captured{}, dropped{}, kernel_drops{}, raw{}, compressed{}, wire_bytes{}, published{}, reconnects{};
 };

@@ -1,15 +1,18 @@
 #include "runtime.hpp"
 #include <csignal>
+#include <sstream>
 using namespace relay;
 namespace {
 Task report(asio::io_context& io,Journal& j,Metrics& m){
     asio::steady_timer timer(io);
     for(;;){
         timer.expires_after(5s);co_await timer.async_wait(asio::use_awaitable);
-        std::osyncstream(std::cerr)<<"stats captured="<<m.captured<<" queue_or_trunc_drops="<<m.dropped
+        std::ostringstream line;
+        line<<"stats captured="<<m.captured<<" queue_or_trunc_drops="<<m.dropped
             <<" socket_drops="<<m.kernel_drops<<" committed="<<j.end()<<" checkpoint="<<j.mark()
             <<" raw_blocks="<<m.raw<<" zstd_blocks="<<m.compressed<<" wire_bytes="<<m.wire_bytes
-            <<" oldest_pending_ms="<<j.oldest_pending_ms()<<" published="<<m.published<<" reconnects="<<m.reconnects<<'\n';
+            <<" oldest_pending_ms="<<j.oldest_pending_ms()<<" published="<<m.published<<" reconnects="<<m.reconnects;
+        note(line.str());
     }
 }
 }
